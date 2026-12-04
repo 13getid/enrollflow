@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FollowUp Desk — Training Follow-up Automation</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
+<style>
+:root{--navy:#0B2545;--navy2:#13315C;--gold:#B8962E;--bg:#F4F6F9;--card:#fff;--line:#E1E6ED;--ink:#1B2430;--mute:#6B778A;--ok:#1E7F5C;--bad:#B3261E;--warn:#B7791F}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif}
+h1,h2,h3{font-family:'Playfair Display',Georgia,serif;margin:0}
+header{background:var(--navy);color:#fff;padding:18px 32px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px;border-bottom:3px solid var(--gold)}
+header h1{font-size:24px}header small{display:block;color:#AFC0D8;font:12px Inter;letter-spacing:.08em;text-transform:uppercase}
+.bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.chip{font-size:12px;padding:4px 10px;border-radius:99px;background:#ffffff1a;color:#DCE6F5}.chip.on{background:#1E7F5C;color:#fff}.chip.off{background:#B3261E;color:#fff}
+main{max-width:1180px;margin:0 auto;padding:26px 20px 60px}
+nav{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:24px}
+nav button{background:none;border:0;padding:12px 18px;font:500 15px Inter;color:var(--mute);cursor:pointer;border-bottom:3px solid transparent}
+nav button.act{color:var(--navy);border-color:var(--gold)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:16px;margin-bottom:22px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px;box-shadow:0 1px 2px #0b254510}
+.stat b{display:block;font:700 34px 'Playfair Display',serif;color:var(--navy)}.stat span{color:var(--mute);font-size:13px}
+.stat.bad b{color:var(--bad)}.stat.good b{color:var(--ok)}
+.btn{background:var(--navy);color:#fff;border:0;border-radius:8px;padding:10px 18px;font:500 14px Inter;cursor:pointer}.btn:hover{background:var(--navy2)}
+.btn.gold{background:var(--gold)}.btn.ghost{background:#fff;color:var(--navy);border:1px solid var(--line)}.btn.sm{padding:6px 12px;font-size:13px}
+input,textarea{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;font:14px Inter;background:#fff}
+textarea{min-height:140px;resize:vertical}label{font-size:13px;font-weight:600;color:var(--navy);display:block;margin:12px 0 4px}
+table{width:100%;border-collapse:collapse;font-size:14px}th{text-align:left;color:var(--mute);font:600 12px Inter;text-transform:uppercase;letter-spacing:.06em;padding:10px;border-bottom:1px solid var(--line)}
+td{padding:10px;border-bottom:1px solid var(--line);vertical-align:top}.wrap{overflow-x:auto}
+.badge{padding:3px 10px;border-radius:99px;font-size:12px;font-weight:600}
+.b-sent{background:#E7EEF9;color:#1F4E9C}.b-delivered,.b-opened{background:#DDF3EA;color:var(--ok)}.b-error,.b-bounced,.b-spam{background:#FBE4E2;color:var(--bad)}.b-no{background:#EEF0F4;color:var(--mute)}
+.drop{border:2px dashed #C3CCD9;border-radius:10px;padding:28px;text-align:center;color:var(--mute);background:#fbfcfe}
+.row{display:flex;gap:12px;flex-wrap:wrap}.row>*{flex:1;min-width:150px}
+.hide{display:none}.msg{margin-top:12px;padding:12px 14px;border-radius:8px;background:#EEF3FB;font-size:14px}.msg.err{background:#FBE4E2;color:var(--bad)}
+.progress{height:10px;background:#E6EBF2;border-radius:99px;overflow:hidden}.progress i{display:block;height:100%;background:var(--ok)}
+.sw{display:flex;align-items:center;gap:8px;color:#fff;font-size:14px}
+.tcard{display:flex;justify-content:space-between;gap:16px;margin-bottom:12px}.tcard p{margin:4px 0;color:var(--mute);font-size:13px}
+</style></head><body>
+<header>
+  <div><small>Training Programme</small><h1>FollowUp Desk</h1></div>
+  <div class="bar">
+    <span id="cSmtp" class="chip">Email sending</span><span id="cAi" class="chip">AI template choice</span>
+    <label class="sw"><input type="checkbox" id="auto" style="width:auto"> Auto-pilot</label>
+    <button class="btn gold" id="runBtn">Run now</button>
+  </div>
+</header>
+<main>
+<nav id="tabs"><button data-t="dash" class="act">Dashboard</button><button data-t="app">Applicants</button><button data-t="tpl">Email Templates</button><button data-t="log">Activity Log</button></nav>
+
+<section id="dash">
+  <div class="grid" id="stats"></div>
+  <div class="card" style="margin-bottom:22px"><h3 style="font-size:18px">Delivery confirmation</h3>
+    <p style="color:var(--mute);margin:6px 0 12px" id="dlText"></p><div class="progress"><i id="dlBar" style="width:0"></i></div>
+    <p style="color:var(--mute);font-size:13px;margin:12px 0 0">“Sent” means the mail server accepted the message. “Delivered” is confirmed by your email provider's webhook (see README, step 4).</p></div>
+  <div class="card"><h3 style="font-size:18px">Send a test email</h3>
+    <div class="row" style="margin-top:12px"><input id="testTo" placeholder="you@example.com"><button class="btn" id="testBtn" style="flex:0 0 auto">Send test</button></div><div id="testMsg"></div></div>
+</section>
+
+<section id="app" class="hide">
+  <div class="card" style="margin-bottom:20px">
+    <div class="drop"><p style="margin:0 0 10px"><b>Upload your applicants file</b> (.xlsx, .xls or .csv)</p><input type="file" id="file" accept=".xlsx,.xls,.csv" style="max-width:380px">
+    <p style="font-size:13px;margin:10px 0 0">Needs columns for email, payment status and training date. Names are detected automatically.</p></div>
+    <div id="upMsg"></div>
+  </div>
+  <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h3 style="font-size:18px">Applicants</h3><button class="btn ghost sm" id="clearBtn">Clear all</button></div>
+  <div class="wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Payment</th><th>Training date</th><th>Days to go</th><th>Emails sent</th></tr></thead><tbody id="aBody"></tbody></table></div></div>
+</section>
+
+<section id="tpl" class="hide">
+  <div class="card" style="margin-bottom:20px"><h3 style="font-size:18px" id="tTitle">New template</h3>
+    <input type="hidden" id="tId">
+    <div class="row"><div><label>Template name</label><input id="tName"></div><div><label>Send when training is…</label>
+      <div class="row"><input id="tMin" placeholder="from (days)" type="number"><input id="tMax" placeholder="to (days)" type="number"></div></div></div>
+    <label>Describe when this email should be used (the AI reads this)</label><input id="tWhen" placeholder="e.g. Training is about a week away: send practical details">
+    <label>Subject</label><input id="tSubj"><label>Message</label><textarea id="tBody"></textarea>
+    <p style="font-size:13px;color:var(--mute)">Placeholders: {{name}} {{first_name}} {{training_date}} {{days_left}} {{company}}. Days: 7 means one week before the training; 0 is the training day; -1 is the day after.</p>
+    <button class="btn" id="tSave">Save template</button> <button class="btn ghost" id="tReset">Clear</button></div>
+  <div id="tList"></div>
+</section>
+
+<section id="log" class="hide"><div class="card"><div class="wrap"><table><thead><tr><th>Time</th><th>Recipient</th><th>Subject</th><th>Chosen by</th><th>Status</th><th>Detail</th></tr></thead><tbody id="lBody"></tbody></table></div></div></section>
+</main>
+<script>
+const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const api=async(u,o)=>{const r=await fetch(u,o);return r.json()};
+const post=(u,b)=>api(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
+let T=[];
+document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('act',x==b));
+  ['dash','app','tpl','log'].forEach(id=>$('#'+id).classList.toggle('hide',id!=b.dataset.t));refresh()});
+async function stats(){const s=await api('/api/stats');
+  $('#stats').innerHTML=[['Emails in file',s.total,''],['Qualified (paid + date)',s.qualified,''],['Emails sent',s.sent,''],['Confirmed delivered',s.delivered,'good'],['Errors / bounces',s.errors,'bad'],['Still waiting',s.waiting,'']]
+   .map(x=>`<div class="card stat ${x[2]}"><b>${x[1]}</b><span>${x[0]}</span></div>`).join('');
+  const p=s.sent?Math.round(s.delivered/s.sent*100):0;$('#dlBar').style.width=p+'%';
+  $('#dlText').textContent=s.sent?`${s.delivered} of ${s.sent} sent emails confirmed delivered (${p}%).`:'No emails sent yet.';
+  $('#cSmtp').className='chip '+(s.smtp?'on':'off');$('#cSmtp').textContent=s.smtp?'Email sending ready':'Email not configured';
+  $('#cAi').className='chip '+(s.ai?'on':'');$('#cAi').textContent=s.ai?'AI template choice on':'Rule-based choice';
+  $('#auto').checked=s.auto}
+async function applicants(){const a=await api('/api/applicants');
+  $('#aBody').innerHTML=a.map(r=>`<tr><td>${esc(r.name)}</td><td>${esc(r.email)}</td><td><span class="badge ${r.paid?'b-delivered':'b-no'}">${r.paid?'Paid':'Not paid'}</span></td><td>${esc(r.training_date||'—')}</td><td>${r.days_left??'—'}</td><td>${r.emails_sent}</td></tr>`).join('')||'<tr><td colspan="6" style="color:var(--mute)">No applicants yet. Upload your Excel file.</td></tr>'}
+async function templates(){T=await api('/api/templates');
+  $('#tList').innerHTML=T.map(t=>`<div class="card tcard"><div><h3 style="font-size:17px">${esc(t.name)}</h3><p>${t.min_days??'…'} to ${t.max_days??'…'} days · ${esc(t.when_text)}</p><p><b>${esc(t.subject)}</b></p></div>
+   <div style="white-space:nowrap"><button class="btn ghost sm" onclick="editT(${t.id})">Edit</button> <button class="btn ghost sm" onclick="delT(${t.id})">Delete</button></div></div>`).join('')}
+window.editT=id=>{const t=T.find(x=>x.id==id);$('#tTitle').textContent='Edit template';$('#tId').value=t.id;$('#tName').value=t.name;$('#tWhen').value=t.when_text;$('#tMin').value=t.min_days??'';$('#tMax').value=t.max_days??'';$('#tSubj').value=t.subject;$('#tBody').value=t.body;scrollTo(0,0)}
+window.delT=async id=>{if(confirm('Delete this template?')){await api('/api/templates/'+id,{method:'DELETE'});templates()}}
+function resetT(){$('#tTitle').textContent='New template';['tId','tName','tWhen','tMin','tMax','tSubj','tBody'].forEach(i=>$('#'+i).value='')}
+$('#tReset').onclick=resetT;
+$('#tSave').onclick=async()=>{if(!$('#tName').value||!$('#tSubj').value||!$('#tBody').value)return alert('Name, subject and message are required.');
+  await post('/api/templates',{id:$('#tId').value,name:$('#tName').value,when_text:$('#tWhen').value,min_days:$('#tMin').value,max_days:$('#tMax').value,subject:$('#tSubj').value,body:$('#tBody').value});resetT();templates()};
+async function logs(){const l=await api('/api/log');
+  $('#lBody').innerHTML=l.map(r=>`<tr><td>${esc(r.sent_at)}</td><td>${esc(r.to_email)}</td><td>${esc(r.subject)}</td><td>${esc(r.picked_by)}</td><td><span class="badge b-${r.status}">${r.status}</span></td><td style="color:var(--mute)">${esc(r.detail)}</td></tr>`).join('')||'<tr><td colspan="6" style="color:var(--mute)">Nothing sent yet.</td></tr>'}
+function refresh(){stats();applicants();templates();logs()}
+$('#file').onchange=async e=>{const fd=new FormData();fd.append('file',e.target.files[0]);$('#upMsg').innerHTML='<div class="msg">Reading file…</div>';
+  const r=await api('/api/upload',{method:'POST',body:fd});
+  $('#upMsg').innerHTML=r.error?`<div class="msg err">${esc(r.error)}</div>`:`<div class="msg">Imported ${r.imported} applicants (${r.skipped} rows skipped, no valid email).<br>Columns used: email = <b>${esc(r.columns.email)}</b>, payment = <b>${esc(r.columns.paid||'not found')}</b>, training date = <b>${esc(r.columns.date||'not found')}</b>, name = <b>${esc(r.columns.name||'not found')}</b></div>`;
+  e.target.value='';refresh()};
+$('#clearBtn').onclick=async()=>{if(confirm('Remove all applicants from the system? Sent-email history is kept.')){await api('/api/applicants',{method:'DELETE'});refresh()}};
+$('#auto').onchange=async e=>{await post('/api/auto',{on:e.target.checked});stats()};
+$('#runBtn').onclick=async()=>{const b=$('#runBtn');b.disabled=true;b.textContent='Sending…';const r=await post('/api/run',{});b.disabled=false;b.textContent='Run now';
+  alert(r.error||`Done. Sent: ${r.sent}, errors: ${r.errors}, skipped: ${r.skipped}`);refresh()};
+$('#testBtn').onclick=async()=>{const r=await post('/api/test',{to:$('#testTo').value});$('#testMsg').innerHTML=`<div class="msg ${r.error?'err':''}">${esc(r.error||'Test email sent. Check the inbox (and spam folder).')}</div>`};
+refresh();setInterval(()=>{stats();logs()},15000);
+</script></body></html>
