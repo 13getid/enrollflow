@@ -1,4 +1,4 @@
-import os, re, json, time, sqlite3, smtplib, threading, html
+import os, re, json, time, smtplib, threading, html
 from datetime import date, datetime
 from email.message import EmailMessage
 from email.utils import make_msgid, formataddr
@@ -6,76 +6,89 @@ import pandas as pd
 from flask import Flask, request, jsonify, render_template
 from dotenv import load_dotenv
 
+import customer_store as store
+
 load_dotenv()
-DB = os.getenv("DB_PATH", "followup.db")
 app = Flask(__name__)
 run_lock = threading.Lock()
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 OK_STATES = ("sent", "delivered", "opened")
 BAD_STATES = ("error", "bounced", "spam")
 
-def db():
-    c = sqlite3.connect(DB)
-    c.row_factory = sqlite3.Row
-    return c
+PAID_WORDS = {"yes", "paid", "complete", "completed", "success", "successful", "true", "confirmed", "done", "received", "y"}
+NOT_PROCEEDING_WORDS = {"no", "not proceeding", "not proceed", "withdraw", "withdrawn", "declined", "cancelled", "canceled", "opt out", "opt-out", "stop"}
+PASSED_WORDS = {"pass", "passed", "successful", "approved", "qualify", "qualified", "accepted"}
+COMPLETED_WORDS = {"complete", "completed", "attended", "finished", "done", "trained", "yes"}
 
-def init():
-    with db() as c:
-        c.executescript("""
-        CREATE TABLE IF NOT EXISTS applicants(id INTEGER PRIMARY KEY, name TEXT, email TEXT UNIQUE, phone TEXT,
-            paid INTEGER DEFAULT 0, training_date TEXT);
-        CREATE TABLE IF NOT EXISTS templates(id INTEGER PRIMARY KEY, name TEXT, when_text TEXT,
-            min_days INTEGER, max_days INTEGER, subject TEXT, body TEXT);
-        CREATE TABLE IF NOT EXISTS emails(id INTEGER PRIMARY KEY, applicant_id INTEGER, template_id INTEGER,
-            to_email TEXT, subject TEXT, sent_at TEXT, status TEXT, detail TEXT, picked_by TEXT);
-        CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT);
-        """)
-        if not c.execute("SELECT 1 FROM templates").fetchone():
-            seed = [
-                ("Welcome & preparation", "Training is more than two weeks away: confirm the booking and explain how to prepare", 15, 3650,
-                 "You're confirmed for your training on {{training_date}}",
-                 "Dear {{first_name}},\n\nThank you for your payment. Your place is confirmed for {{training_date}} ({{days_left}} days from now).\n\nPlease reply to this email if you have any questions before the training.\n\nKind regards,\n{{company}}"),
-                ("One week to go", "Training is within one to two weeks: practical details and what to bring", 4, 14,
-                 "Your training starts in {{days_left}} days",
-                 "Dear {{first_name}},\n\nYour training begins on {{training_date}}, just {{days_left}} days away. Please arrive 15 minutes early and bring a valid ID.\n\nKind regards,\n{{company}}"),
-                ("Final reminder", "Training is in the next three days or today: short final reminder", 0, 3,
-                 "Reminder: your training is on {{training_date}}",
-                 "Dear {{first_name}},\n\nThis is a friendly reminder that your training takes place on {{training_date}}. We look forward to seeing you.\n\nKind regards,\n{{company}}"),
-                ("Thank you", "Training already took place (up to 30 days ago): thank the customer and ask for feedback", -30, -1,
-                 "Thank you for attending, {{first_name}}",
-                 "Dear {{first_name}},\n\nThank you for attending our training. We would love to hear your feedback: simply reply to this email.\n\nKind regards,\n{{company}}"),
-            ]
-            c.executemany("INSERT INTO templates(name,when_text,min_days,max_days,subject,body) VALUES(?,?,?,?,?,?)", seed)
 
-def setting(k, d=None):
-    r = db().execute("SELECT v FROM settings WHERE k=?", (k,)).fetchone()
-    return r["v"] if r else d
+def setting(key, default=None):
+    return store.get_settings().get(key, default)
 
-def set_setting(k, v):
-    with db() as c:
-        c.execute("INSERT INTO settings(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (k, v))
+
+def set_setting(key, value):
+    store.set_setting(key, value)
+
 
 def smtp_ready():
     return all(os.getenv(k) for k in ("SMTP_HOST", "SMTP_USER", "SMTP_PASS", "FROM_EMAIL"))
 
-# ---------- Excel / CSV import ----------
-PAID_WORDS = {"yes", "paid", "complete", "completed", "success", "successful", "true", "confirmed", "done", "received", "y"}
 
 def find_col(cols, keys, exclude=()):
-    for c in cols:
-        l = str(c).lower()
-        if any(k in l for k in keys) and not any(x in l for x in exclude):
-            return c
+    for column in cols:
+        label = str(column).lower()
+        if any(key in label for key in keys) and not any(item in label for item in exclude):
+            return column
+    return None
 
-def is_paid(v):
-    s = str(v).strip().lower()
-    if s in PAID_WORDS:
+
+def is_paid(value):
+    text = str(value).strip().lower()
+    if text in PAID_WORDS:
         return True
     try:
-        return float(s.replace(",", "")) > 0
+        return float(text.replace(",", "")) > 0
     except ValueError:
         return False
 
+
+def is_completed(value):
+    return str(value).strip().lower() in COMPLETED_WORDS
+
+
+def is_passed(value):
+    return str(value).strip().lower() in PASSED_WORDS
+
+
+def is_not_proceeding(value):
+    return str(value).strip().lower() in NOT_PROCEEDING_WORDS
+
+
+def training_countdown(training_date):
+    if not training_date:
+        return "Date Not Available", None
+    try:
+        training = date.fromisoformat(str(training_date))
+    except (TypeError, ValueError):
+        return "Date Not Available", None
+    remaining = (training - date.today()).days
+    if remaining > 0:
+        return f"{remaining} days remaining", remaining
+    if remaining == 0:
+        return "Starts Today", 0
+    return "Training Started", remaining
+
+
+def init():
+    seed_templates = [
+        {"id": 1, "name": "Welcome & preparation", "when_text": "Training is more than two weeks away: confirm the booking and explain how to prepare", "min_days": 15, "max_days": 3650, "subject": "You're confirmed for your training on {{training_date}}", "body": "Dear {{first_name}},\n\nThank you for your payment. Your place is confirmed for {{training_date}} ({{days_left}} days from now).\n\nPlease reply to this email if you have any questions before the training.\n\nKind regards,\n{{company}}"},
+        {"id": 2, "name": "One week to go", "when_text": "Training is within one to two weeks: practical details and what to bring", "min_days": 4, "max_days": 14, "subject": "Your training starts in {{days_left}} days", "body": "Dear {{first_name}},\n\nYour training begins on {{training_date}}, just {{days_left}} days away. Please arrive 15 minutes early and bring a valid ID.\n\nKind regards,\n{{company}}"},
+        {"id": 3, "name": "Final reminder", "when_text": "Training is in the next three days or today: short final reminder", "min_days": 0, "max_days": 3, "subject": "Reminder: your training is on {{training_date}}", "body": "Dear {{first_name}},\n\nThis is a friendly reminder that your training takes place on {{training_date}}. We look forward to seeing you.\n\nKind regards,\n{{company}}"},
+        {"id": 4, "name": "Thank you", "when_text": "Training already took place (up to 30 days ago): thank the customer and ask for feedback", "min_days": -30, "max_days": -1, "subject": "Thank you for attending, {{first_name}}", "body": "Dear {{first_name}},\n\nThank you for attending our training. We would love to hear your feedback: simply reply to this email.\n\nKind regards,\n{{company}}"},
+    ]
+    store.get_templates(seed_templates)
+
+
+# ---------- Excel / CSV import ----------
 @app.post("/api/upload")
 def upload():
     f = request.files.get("file")
@@ -88,35 +101,61 @@ def upload():
             df = pd.concat(pd.read_excel(f, sheet_name=None).values(), ignore_index=True)
     except Exception as e:
         return jsonify(error=f"Could not read file: {e}"), 400
+
     cols = list(df.columns)
     m = {
         "email": find_col(cols, ["email", "e-mail"]),
         "name": find_col(cols, ["name"], ["user"]),
         "phone": find_col(cols, ["phone", "mobile", "tel"]),
-        "paid": find_col(cols, ["pay", "mpesa", "m-pesa"], ["date", "time"]),
+        "paid": find_col(cols, ["pay", "payment", "mpesa", "m-pesa"], ["date", "time"]),
         "date": find_col(cols, ["training date", "session date", "selected date", "chosen date"])
                 or find_col(cols, ["date", "session", "intake"], ["birth", "apply", "applic", "submit", "stamp", "payment"]),
+        "application": find_col(cols, ["application status", "application result", "app result", "result", "outcome"]),
+        "proceed": find_col(cols, ["proceed", "decision", "withdraw", "withdrawal", "continue", "not proceeding"]),
+        "completed": find_col(cols, ["training status", "training completed", "course status", "completion status", "completed"]),
     }
     if not m["email"]:
         return jsonify(error="No email column found. Add a column whose header contains 'email'."), 400
+
     added = skipped = 0
-    with db() as c:
-        for _, r in df.iterrows():
-            email = str(r[m["email"]]).strip().lower()
-            if not EMAIL_RE.match(email):
-                skipped += 1
-                continue
-            d = None
-            if m["date"] and pd.notna(r[m["date"]]):
-                t = pd.to_datetime(r[m["date"]], dayfirst=True, errors="coerce")
-                d = None if pd.isna(t) else t.date().isoformat()
-            name = str(r[m["name"]]).strip() if m["name"] and pd.notna(r[m["name"]]) else ""
-            phone = str(r[m["phone"]]).strip() if m["phone"] and pd.notna(r[m["phone"]]) else ""
-            paid = 1 if (m["paid"] and is_paid(r[m["paid"]])) else 0
-            c.execute("""INSERT INTO applicants(name,email,phone,paid,training_date) VALUES(?,?,?,?,?)
-                ON CONFLICT(email) DO UPDATE SET name=excluded.name, phone=excluded.phone,
-                paid=excluded.paid, training_date=excluded.training_date""", (name, email, phone, paid, d))
-            added += 1
+    for _, r in df.iterrows():
+        email = str(r[m["email"]]).strip().lower()
+        if not EMAIL_RE.match(email):
+            skipped += 1
+            continue
+
+        training_date = None
+        if m["date"] and pd.notna(r[m["date"]]):
+            parsed = pd.to_datetime(r[m["date"]], dayfirst=True, errors="coerce")
+            if not pd.isna(parsed):
+                training_date = parsed.date().isoformat()
+
+        name = str(r[m["name"]]).strip() if m["name"] and pd.notna(r[m["name"]]) else ""
+        phone = str(r[m["phone"]]).strip() if m["phone"] and pd.notna(r[m["phone"]]) else ""
+        paid = bool(m["paid"] and is_paid(r[m["paid"]]))
+        application_status = str(r[m["application"]]).strip() if m["application"] and pd.notna(r[m["application"]]) else "Unknown"
+        proceed_value = str(r[m["proceed"]]).strip() if m["proceed"] and pd.notna(r[m["proceed"]]) else ""
+        completed_value = str(r[m["completed"]]).strip() if m["completed"] and pd.notna(r[m["completed"]]) else ""
+
+        customer_status = "Unpaid"
+        if paid:
+            customer_status = "Paid"
+        elif is_passed(application_status) and proceed_value and is_not_proceeding(proceed_value):
+            customer_status = "Not Proceeding - Unpaid"
+
+        store.merge_customer({
+            "name": name,
+            "email": email,
+            "phone": phone,
+            "paid": paid,
+            "application_status": application_status,
+            "proceed_decision": proceed_value or "Unknown",
+            "training_completed": is_completed(completed_value),
+            "training_date": training_date,
+            "customer_status": customer_status,
+        })
+        added += 1
+
     return jsonify(imported=added, skipped=skipped, columns={k: (str(v) if v is not None else None) for k, v in m.items()})
 
 # ---------- Template choice (AI first, rules as fallback) ----------
@@ -193,42 +232,65 @@ def run_cycle(limit=300):
         return {"error": "A run is already in progress."}
     try:
         today = date.today()
-        c = db()
-        tpls = [dict(r) for r in c.execute("SELECT * FROM templates")]
+        tpls = store.get_templates()
         if not tpls:
             return {"error": "Add at least one email template first."}
-        rows = c.execute("SELECT * FROM applicants WHERE paid=1 AND training_date IS NOT NULL").fetchall()
-        iso = today.isoformat()
-        rows = sorted(rows, key=lambda r: (r["training_date"] < iso, r["training_date"]))  # upcoming first, soonest first
+
+        rows = [customer for customer in store.get_customers()
+                if customer.get("paid") and customer.get("training_date")
+                and not customer.get("training_completed")]
+        rows.sort(key=lambda customer: customer["training_date"])
         sent = errors = skipped = 0
         cache = {}
-        for a in rows:
+
+        for customer in rows:
             if sent + errors >= limit:
                 break
-            td = date.fromisoformat(a["training_date"])
-            days = (td - today).days
-            if days not in cache:
-                t, used = ai_pick(days, tpls)
-                cache[days] = (t, "ai") if used else (rule_pick(days, tpls), "rules")
-            t, by = cache[days]
-            if not t:
-                skipped += 1
-                continue
-            done = c.execute("SELECT status FROM emails WHERE applicant_id=? AND template_id=?", (a["id"], t["id"])).fetchall()
-            if any(d["status"] in OK_STATES for d in done) or sum(d["status"] == "error" for d in done) >= 3:
-                skipped += 1
-                continue
-            subj, body = render(t["subject"], a, td, days), render(t["body"], a, td, days)
             try:
-                send_mail(a["email"], subj, body)
-                log(c, a["id"], t["id"], a["email"], subj, "sent", "", by)
+                training_date = date.fromisoformat(customer["training_date"])
+            except (TypeError, ValueError):
+                skipped += 1
+                continue
+
+            days = (training_date - today).days
+            if days not in cache:
+                template, used_ai = ai_pick(days, tpls)
+                cache[days] = (template, "ai" if used_ai else "rules")
+            template, chosen_by = cache[days]
+            if not template:
+                skipped += 1
+                continue
+
+            email_history = store.get_emails()
+            prior_success = any(
+                str(item.get("to_email", "")).lower() == str(customer["email"]).lower()
+                and item.get("template_id") == template["id"]
+                and item.get("status") in OK_STATES
+                for item in email_history
+            )
+            prior_errors = sum(
+                1 for item in email_history
+                if str(item.get("to_email", "")).lower() == str(customer["email"]).lower()
+                and item.get("template_id") == template["id"]
+                and item.get("status") == "error"
+            )
+            if prior_success or prior_errors >= 3:
+                skipped += 1
+                continue
+
+            subject = render(template["subject"], customer, training_date, days)
+            body = render(template["body"], customer, training_date, days)
+            try:
+                send_mail(customer["email"], subject, body)
+                store.log_email(customer["id"], template["id"], customer["email"], subject,
+                                "sent", "", chosen_by)
                 sent += 1
             except Exception as e:
-                log(c, a["id"], t["id"], a["email"], subj, "error", str(e)[:300], by)
+                store.log_email(customer["id"], template["id"], customer["email"], subject,
+                                "error", str(e)[:300], chosen_by)
                 errors += 1
-            c.commit()
-            time.sleep(1.5)  # gentle pacing helps deliverability
-        c.commit()
+            time.sleep(1.5)
+
         return {"sent": sent, "errors": errors, "skipped": skipped}
     finally:
         run_lock.release()
@@ -250,70 +312,110 @@ def scheduler():
 def index():
     return render_template("index.html")
 
+
 @app.get("/api/stats")
 def stats():
-    c = db()
-    q = lambda s, p=(): c.execute(s, p).fetchone()[0]
-    ph = ",".join("?" * len(OK_STATES))
-    bh = ",".join("?" * len(BAD_STATES))
+    customers = store.get_customers()
+    emails = store.get_emails()
+    sent = sum(1 for item in emails if item.get("status") in OK_STATES)
+    delivered = sum(1 for item in emails if item.get("status") in ("delivered", "opened"))
+    errors = sum(1 for item in emails if item.get("status") in BAD_STATES)
+    waiting = sum(
+        1 for customer in customers
+        if customer.get("paid") and customer.get("training_date")
+        and not any(
+            str(item.get("to_email", "")).lower() == str(customer.get("email", "")).lower()
+            and item.get("status") in OK_STATES
+            for item in emails
+        )
+    )
     return jsonify(
-        total=q("SELECT COUNT(*) FROM applicants"),
-        qualified=q("SELECT COUNT(*) FROM applicants WHERE paid=1 AND training_date IS NOT NULL"),
-        sent=q(f"SELECT COUNT(*) FROM emails WHERE status IN ({ph})", OK_STATES),
-        delivered=q("SELECT COUNT(*) FROM emails WHERE status IN ('delivered','opened')"),
-        errors=q(f"SELECT COUNT(*) FROM emails WHERE status IN ({bh})", BAD_STATES),
-        waiting=q(f"""SELECT COUNT(*) FROM applicants a WHERE paid=1 AND training_date IS NOT NULL
-                      AND NOT EXISTS(SELECT 1 FROM emails e WHERE e.applicant_id=a.id AND e.status IN ({ph}))""", OK_STATES),
-        auto=setting("auto", "0") == "1", smtp=smtp_ready(), ai=bool(os.getenv("ANTHROPIC_API_KEY")),
+        total=len(customers),
+        qualified=sum(1 for customer in customers if customer.get("paid") and customer.get("training_date")),
+        sent=sent,
+        delivered=delivered,
+        errors=errors,
+        waiting=waiting,
+        auto=setting("auto", "0") == "1",
+        smtp=smtp_ready(),
+        ai=bool(os.getenv("ANTHROPIC_API_KEY")),
         interval=os.getenv("AUTO_INTERVAL_MIN", "60"))
+
 
 @app.get("/api/applicants")
 def applicants():
-    rows = db().execute("""SELECT a.*, (SELECT COUNT(*) FROM emails e WHERE e.applicant_id=a.id AND e.status IN ('sent','delivered','opened')) AS emails_sent
-                           FROM applicants a ORDER BY a.training_date IS NULL, a.training_date""").fetchall()
-    out = []
-    for r in rows:
-        d = dict(r)
-        d["days_left"] = (date.fromisoformat(r["training_date"]) - date.today()).days if r["training_date"] else None
-        out.append(d)
-    return jsonify(out)
+    output = []
+    for customer in sorted(store.get_customers(), key=lambda item: (not item.get("training_date"), item.get("training_date") or "")):
+        countdown, days_left = training_countdown(customer.get("training_date"))
+        output.append({
+            **customer,
+            "days_left": days_left,
+            "countdown": countdown,
+            "emails_sent": store.customer_sent_count(customer.get("email")),
+        })
+    return jsonify(output)
 
-@app.delete("/api/applicants")
-def clear_applicants():
-    with db() as c:
-        c.execute("DELETE FROM applicants")
-    return jsonify(ok=True)
+
+@app.delete("/api/applicants/<int:customer_id>")
+def delete_applicant(customer_id):
+    customers = store.get_customers()
+    selected = next((customer for customer in customers if int(customer.get("id", 0)) == customer_id), None)
+    if not selected:
+        return jsonify(error="Customer record not found"), 404
+    if not store.delete_customer(selected["email"]):
+        return jsonify(error="Customer could not be deleted"), 400
+    return jsonify(ok=True, name=selected.get("name", ""), email=selected["email"])
+
 
 @app.get("/api/templates")
 def tpl_list():
-    return jsonify([dict(r) for r in db().execute("SELECT * FROM templates ORDER BY min_days DESC")])
+    return jsonify(sorted(store.get_templates(), key=lambda item: item.get("min_days") or 0, reverse=True))
+
 
 @app.post("/api/templates")
 def tpl_save():
-    d = request.get_json()
-    num = lambda v: int(v) if str(v).strip().lstrip("-").isdigit() else None
-    vals = (d["name"], d.get("when_text", ""), num(d.get("min_days", "")), num(d.get("max_days", "")), d["subject"], d["body"])
-    with db() as c:
-        if d.get("id"):
-            c.execute("UPDATE templates SET name=?,when_text=?,min_days=?,max_days=?,subject=?,body=? WHERE id=?", vals + (d["id"],))
-        else:
-            c.execute("INSERT INTO templates(name,when_text,min_days,max_days,subject,body) VALUES(?,?,?,?,?,?)", vals)
+    data = request.get_json()
+    num = lambda value: int(value) if str(value).strip().lstrip("-").isdigit() else None
+    templates = store.get_templates()
+    template_id = int(data.get("id")) if str(data.get("id", "")).isdigit() else None
+    if template_id:
+        updated = False
+        for template in templates:
+            if int(template.get("id", 0)) == template_id:
+                template.update({
+                    "name": data["name"], "when_text": data.get("when_text", ""),
+                    "min_days": num(data.get("min_days", "")), "max_days": num(data.get("max_days", "")),
+                    "subject": data["subject"], "body": data["body"]})
+                updated = True
+                break
+        if not updated:
+            return jsonify(error="Template not found"), 404
+    else:
+        new_id = max([int(item.get("id", 0)) for item in templates] or [0]) + 1
+        templates.append({"id": new_id, "name": data["name"], "when_text": data.get("when_text", ""),
+                         "min_days": num(data.get("min_days", "")), "max_days": num(data.get("max_days", "")),
+                         "subject": data["subject"], "body": data["body"]})
+    store.save_templates(templates)
     return jsonify(ok=True)
 
-@app.delete("/api/templates/<int:i>")
-def tpl_del(i):
-    with db() as c:
-        c.execute("DELETE FROM templates WHERE id=?", (i,))
+
+@app.delete("/api/templates/<int:template_id>")
+def tpl_del(template_id):
+    templates = [item for item in store.get_templates() if int(item.get("id", 0)) != template_id]
+    store.save_templates(templates)
     return jsonify(ok=True)
+
 
 @app.post("/api/run")
 def run_now():
     return jsonify(run_cycle())
 
+
 @app.post("/api/auto")
 def auto():
     set_setting("auto", "1" if request.get_json().get("on") else "0")
     return jsonify(ok=True)
+
 
 @app.post("/api/test")
 def test_mail():
@@ -328,9 +430,11 @@ def test_mail():
     except Exception as e:
         return jsonify(error=str(e)), 400
 
+
 @app.get("/api/log")
 def get_log():
-    return jsonify([dict(r) for r in db().execute("SELECT * FROM emails ORDER BY id DESC LIMIT 300")])
+    return jsonify(store.get_emails()[:300])
+
 
 # Delivery events from Brevo / SendGrid style webhooks
 EVENT_MAP = {"delivered": "delivered", "opened": "opened", "unique_opened": "opened", "open": "opened", "click": "opened",
@@ -338,24 +442,35 @@ EVENT_MAP = {"delivered": "delivered", "opened": "opened", "unique_opened": "ope
              "invalid_email": "bounced", "error": "bounced", "spam": "spam", "complaint": "spam"}
 RANK = {"sent": 0, "delivered": 1, "opened": 2, "bounced": 3, "spam": 3}
 
+
 @app.post("/webhook/events")
 def webhook():
-    tok = os.getenv("WEBHOOK_TOKEN")
-    if tok and request.args.get("token") != tok:
+    token = os.getenv("WEBHOOK_TOKEN")
+    if token and request.args.get("token") != token:
         return "", 403
     data = request.get_json(silent=True) or []
-    with db() as c:
-        for ev in (data if isinstance(data, list) else [data]):
-            st = EVENT_MAP.get(str(ev.get("event", "")).lower())
-            email = str(ev.get("email", "")).lower()
-            if not st or not email:
-                continue
-            row = c.execute("SELECT id,status FROM emails WHERE to_email=? AND status IN ('sent','delivered','opened') ORDER BY id DESC LIMIT 1", (email,)).fetchone()
-            if row and RANK[st] > RANK.get(row["status"], 0):
-                c.execute("UPDATE emails SET status=?, detail=? WHERE id=?", (st, str(ev.get("reason", ""))[:300], row["id"]))
+    emails = store.get_emails()
+    changed = False
+    for event in (data if isinstance(data, list) else [data]):
+        status = EVENT_MAP.get(str(event.get("event", "")).lower())
+        email = str(event.get("email", "")).lower()
+        if not status or not email:
+            continue
+        matching = [item for item in emails
+                    if str(item.get("to_email", "")).lower() == email
+                    and item.get("status") in ("sent", "delivered", "opened")]
+        if matching:
+            latest = matching[0]
+            if RANK[status] > RANK.get(latest.get("status"), 0):
+                latest["status"] = status
+                latest["detail"] = str(event.get("reason", ""))[:300]
+                changed = True
+    if changed:
+        store.save_emails(emails)
     return jsonify(ok=True)
 
 init()
+store.migrate_from_legacy_sqlite()
 threading.Thread(target=scheduler, daemon=True).start()
 
 if __name__ == "__main__":

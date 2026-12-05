@@ -1,0 +1,38 @@
+[
+  {
+    "id": 1,
+    "name": "Welcome & preparation",
+    "when_text": "Training is more than two weeks away: confirm the booking and explain how to prepare",
+    "min_days": 15,
+    "max_days": 3650,
+    "subject": "You're confirmed for your training on {{training_date}}",
+    "body": "Dear {{first_name}},\n\nThank you for your payment. Your place is confirmed for {{training_date}} ({{days_left}} days from now).\n\nPlease reply to this email if you have any questions before the training.\n\nKind regards,\n{{company}}"
+  },
+  {
+    "id": 2,
+    "name": "One week to go",
+    "when_text": "Training is within one to two weeks: practical details and what to bring",
+    "min_days": 4,
+    "max_days": 14,
+    "subject": "Your training starts in {{days_left}} days",
+    "body": "Dear {{first_name}},\n\nYour training begins on {{training_date}}, just {{days_left}} days away. Please arrive 15 minutes early and bring a valid ID.\n\nKind regards,\n{{company}}"
+  },
+  {
+    "id": 3,
+    "name": "Final reminder",
+    "when_text": "Training is in the next three days or today: short final reminder",
+    "min_days": 0,
+    "max_days": 3,
+    "subject": "Reminder: your training is on {{training_date}}",
+    "body": "Dear {{first_name}},\n\nThis is a friendly reminder that your training takes place on {{training_date}}. We look forward to seeing you.\n\nKind regards,\n{{company}}"
+  },
+  {
+    "id": 4,
+    "name": "Thank you",
+    "when_text": "Training already took place (up to 30 days ago): thank the customer and ask for feedback",
+    "min_days": -30,
+    "max_days": -1,
+    "subject": "Thank you for attending, {{first_name}}",
+    "body": "Dear {{first_name}},\n\nThank you for attending our training. We would love to hear your feedback: simply reply to this email.\n\nKind regards,\n{{company}}"
+  }
+]
